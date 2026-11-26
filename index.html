@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Konfigurator 3D wiaty / pergoli – demo</title>
+  <meta name="description" content="Lekki konfigurator 3D wiaty w czystym Three.js: wymiary, kąt dachu, kolor RAL, cena na żywo i specyfikacja PDF.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 6l14-3v2H1z' fill='%232f6f4f'/%3E%3Cpath d='M3 6h1.5v9H3zM11.5 5h1.5v10h-1.5z' fill='%232b2f33'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+</head>
+<body>
+  <main class="app">
+    <section class="viewer" aria-label="Podgląd 3D wiaty">
+      <canvas id="scene"></canvas>
+      <div class="hint" id="hint">Obracaj palcem lub myszą · szczyp, aby przybliżyć</div>
+      <div class="fps" id="fps" hidden></div>
+      <div class="loading" id="loading">Ładowanie modelu…</div>
+    </section>
+
+    <aside class="panel">
+      <header class="panel__head">
+        <h1>Konfigurator wiaty</h1>
+        <p class="muted">Ustaw wymiary i kolor. Cena przelicza się na bieżąco.</p>
+      </header>
+
+      <form id="params" class="params" autocomplete="off">
+        <div class="field">
+          <label for="width">Szerokość <output id="widthOut"></output></label>
+          <input type="range" id="width" min="2.5" max="7" step="0.1" value="4.0">
+        </div>
+        <div class="field">
+          <label for="length">Długość (głębokość) <output id="lengthOut"></output></label>
+          <input type="range" id="length" min="2.0" max="6" step="0.1" value="3.5">
+        </div>
+        <div class="field">
+          <label for="height">Wysokość z przodu <output id="heightOut"></output></label>
+          <input type="range" id="height" min="2.1" max="3.0" step="0.05" value="2.4">
+        </div>
+        <div class="field">
+          <label for="angle">Kąt dachu <output id="angleOut"></output></label>
+          <input type="range" id="angle" min="2" max="15" step="0.5" value="5">
+        </div>
+        <fieldset class="field">
+          <legend>Kolor poszycia (RAL) <output id="ralOut"></output></legend>
+          <div class="swatches" id="swatches" role="radiogroup" aria-label="Kolor RAL"></div>
+        </fieldset>
+      </form>
+
+      <div class="price" aria-live="polite">
+        <span class="muted">Cena orientacyjna (netto)</span>
+        <strong id="price">–</strong>
+        <small class="muted" id="priceNote"></small>
+      </div>
+
+      <button type="button" class="btn" id="specBtn">Generuj specyfikację (PDF)</button>
+
+      <form id="lead" class="lead" hidden>
+        <h2>Wyślij zapytanie do biura handlowego</h2>
+        <p class="muted">Specyfikacja została pobrana. Zostaw kontakt, a handlowiec odezwie się z dokładną wyceną.</p>
+        <label>Imię i nazwisko<input name="name" required maxlength="80"></label>
+        <label>E-mail<input name="email" type="email" required maxlength="120"></label>
+        <label>Telefon<input name="phone" type="tel" maxlength="20"></label>
+        <label>Wiadomość<textarea name="msg" rows="3" maxlength="1000" placeholder="Miejscowość, termin, uwagi…"></textarea></label>
+        <label class="check"><input type="checkbox" name="rodo" required> Zgadzam się na kontakt w sprawie wyceny.</label>
+        <button class="btn" type="submit">Wyślij zapytanie</button>
+        <p class="ok" id="leadOk" hidden></p>
+      </form>
+
+      <footer class="foot muted">Demo · czysty Three.js, bez silnika gier · <span id="weight"></span></footer>
+    </aside>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
