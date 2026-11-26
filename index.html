@@ -6,7 +6,7 @@
   <title>Konfigurator 3D wiaty / pergoli – demo</title>
   <meta name="description" content="Lekki konfigurator 3D wiaty w czystym Three.js: wymiary, kąt dachu, kolor RAL, cena na żywo i specyfikacja PDF.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1 6l14-3v2H1z' fill='%232f6f4f'/%3E%3Cpath d='M3 6h1.5v9H3zM11.5 5h1.5v10h-1.5z' fill='%232b2f33'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
   <script type="importmap">
   {
     "imports": {
@@ -15,7 +15,6 @@
     }
   }
   </script>
-  <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
 </head>
 <body>
   <main class="app">
@@ -94,6 +93,26 @@
       <footer class="foot muted">Demo · czysty Three.js, bez silnika gier · <span id="weight"></span></footer>
     </aside>
   </main>
-  <script type="module" src="app.js?v=2"></script>
+  <script>
+    // Zamiast wiecznego „Ładowanie modelu…”: stara przeglądarka (np. iPhone z iOS starszym niż 16.4)
+    // albo brak połączenia z CDN dostają czytelny komunikat.
+    (function () {
+      function fail(text) {
+        var el = document.getElementById('loading');
+        if (el) { el.textContent = text; el.className = 'loading loading--error'; }
+      }
+      var S = window.HTMLScriptElement;
+      var tooOld = !(S && S.supports && S.supports('importmap'));
+      window.__fail3d = function (text) { if (!tooOld) fail(text); };   // nie nadpisuj komunikatu o starej przeglądarce
+      if (tooOld) {
+        fail('Ta przeglądarka jest za stara na podgląd 3D. Otwórz stronę w aktualnym Chrome, Safari, Firefoksie lub Edge.');
+        return;
+      }
+      window.__loadTimer = setTimeout(function () {
+        fail('Podgląd 3D ładuje się dłużej niż zwykle. Sprawdź połączenie z internetem i odśwież stronę.');
+      }, 15000);
+    })();
+  </script>
+  <script type="module" src="app.js?v=3" onerror="window.__fail3d && __fail3d('Nie udało się załadować podglądu 3D. Sprawdź połączenie z internetem i odśwież stronę.')"></script>
 </body>
 </html>

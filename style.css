@@ -40,8 +40,9 @@ html, body { margin: 0; height: 100%; }
 }
 .views button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .views button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.fps { position: absolute; bottom: 10px; left: 10px; font: 12px ui-monospace, monospace; background: #000a; color: #9f9; padding: 3px 6px; border-radius: 6px; }
-.loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+.fps { position: absolute; bottom: 52px; left: 10px; font: 12px ui-monospace, monospace; background: #000a; color: #9f9; padding: 3px 6px; border-radius: 6px; }
+.loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); padding: 24px; text-align: center; }
+.loading--error { color: var(--ink); font-weight: 600; line-height: 1.4; }
 .panel {
   background: var(--panel); border-left: 1px solid var(--line);
   overflow-y: auto; padding: 20px 20px 28px; display: flex; flex-direction: column; gap: 16px;

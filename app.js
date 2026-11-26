@@ -42,7 +42,8 @@ let renderer;
 try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 } catch (err) {
-  $('loading').textContent = 'Ta przeglądarka nie obsługuje WebGL, więc podgląd 3D jest niedostępny.';
+  clearTimeout(window.__loadTimer);
+  window.__fail3d?.('Ta przeglądarka nie obsługuje WebGL, więc podgląd 3D jest niedostępny.');
   throw err;
 }
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -331,7 +332,7 @@ function summaryText() {
 
 function configUrl(keepFlags = false) {
   const u = new URL(location.href);
-  if (!keepFlags) { u.searchParams.delete('debug'); u.searchParams.delete('fps'); }
+  if (!keepFlags) for (const f of ['debug', 'fps', 'slow']) u.searchParams.delete(f);
   for (const [k, key] of Object.entries(SLIDERS)) u.searchParams.set(key, state[k]);
   u.searchParams.set('ral', state.ral.code);
   u.hash = '';
@@ -427,24 +428,67 @@ const ease = k => (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
 const fpsEl = $('fps');
 const showFps = query.has('fps');
 fpsEl.hidden = !showFps;
+
+// Automatyczna jakość: gdy podczas obracania średnio wychodzi poniżej ~50 FPS,
+// schodzimy o stopień (rozdzielczość, potem cienie). Tylko w dół, żeby obraz nie migał.
+const QUALITY_STEPS = [1.5, 1.25, 1]
+  .filter(r => r < renderer.getPixelRatio())
+  .map(r => () => renderer.setPixelRatio(r));
+QUALITY_STEPS.push(() => {
+  sun.shadow.mapSize.set(512, 512);
+  sun.shadow.map?.dispose();
+  sun.shadow.map = null;                         // three.js utworzy mniejszą mapę przy następnej klatce
+});
+const SLOW_FRAME_MS = 20, SAMPLE_COUNT = 45;
+let qualityLevel = 0, samples = [], prevTick = 0, renderedPrevTick = false;
+function trackFrame(now, rendered) {
+  // liczymy tylko odstęp między dwiema klatkami narysowanymi jedna po drugiej (ruch, animacja kamery)
+  if (rendered && renderedPrevTick) {
+    const dt = now - prevTick;
+    if (dt < 250) samples.push(dt);               // dłuższe przerwy to np. przełączenie karty, nie wolny telefon
+    if (samples.length >= SAMPLE_COUNT) {
+      // bez 5 najwolniejszych klatek: pojedyncze przycięcie (np. sprzątanie pamięci) nie obniża jakości
+      const kept = samples.sort((a, b) => a - b).slice(0, -5);
+      const avg = kept.reduce((a, b) => a + b, 0) / kept.length;
+      samples = [];
+      if (avg > SLOW_FRAME_MS && qualityLevel < QUALITY_STEPS.length) {
+        QUALITY_STEPS[qualityLevel++]();
+        needsRender = true;
+      }
+    }
+  }
+  renderedPrevTick = rendered;
+  prevTick = now;
+}
+const slowMs = query.has('debug') ? +query.get('slow') || 0 : 0;   // test: ?debug&slow=25 udaje słaby telefon
+if (query.has('debug')) {
+  window.__quality = () => ({ level: qualityLevel, ratio: renderer.getPixelRatio(), shadow: sun.shadow.mapSize.x });
+}
+
 let frames = 0, last = performance.now();
 renderer.setAnimationLoop(() => {
+  const now = performance.now();
   resize();
   if (tween) {
-    const k = Math.min(1, (performance.now() - tween.t0) / TWEEN_MS), e = ease(k);
+    const k = Math.min(1, (now - tween.t0) / TWEEN_MS), e = ease(k);
     const dir = tween.dir0.clone().lerp(tween.dir1, e).normalize();
     camera.position.copy(controls.target).addScaledVector(dir, THREE.MathUtils.lerp(tween.dist0, tween.dist1, e));
     if (k === 1) tween = null;
     needsRender = true;
   }
   const moved = controls.update();
-  if (!(moved || needsRender || showFps)) return;
+  const rendered = moved || needsRender || showFps;
+  trackFrame(now, rendered);
+  if (!rendered) return;
   renderer.render(scene, camera);
   needsRender = false;
+  if (slowMs) { const t = performance.now(); while (performance.now() - t < slowMs); }
   if (showFps) {
     frames++;
-    const now = performance.now();
-    if (now - last >= 1000) { fpsEl.textContent = `${frames} FPS`; frames = 0; last = now; }
+    if (now - last >= 1000) {
+      fpsEl.textContent = `${frames} FPS · jakość ${renderer.getPixelRatio()}×${qualityLevel === QUALITY_STEPS.length ? ' · lżejsze cienie' : ''}`;
+      frames = 0; last = now;
+    }
   }
 });
 controls.addEventListener('start', () => {
@@ -456,6 +500,7 @@ controls.addEventListener('start', () => {
 resize();
 build();
 sync();
+clearTimeout(window.__loadTimer);
 $('loading').remove();
 
 // waga strony – dowód, że rozwiązanie jest lekkie
@@ -466,6 +511,24 @@ window.addEventListener('load', () => setTimeout(() => {
 }, 300));
 
 // ---------- Specyfikacja PDF ----------
+// jsPDF (~95 kB) pobieramy dopiero, gdy ktoś sięga po przycisk, a nie przy pierwszym wczytaniu strony
+const JSPDF_URL = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js';
+let jsPdfPromise = null;
+function loadJsPdf() {
+  if (window.jspdf) return Promise.resolve(window.jspdf);
+  jsPdfPromise ??= new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = JSPDF_URL;
+    sc.onload = () => (window.jspdf ? res(window.jspdf) : rej(new Error('jsPDF nie załadowany')));
+    sc.onerror = () => { jsPdfPromise = null; sc.remove(); rej(new Error('Nie udało się pobrać jsPDF')); };
+    document.head.append(sc);
+  });
+  return jsPdfPromise;
+}
+for (const ev of ['pointerenter', 'pointerdown', 'focus']) {
+  $('specBtn').addEventListener(ev, () => loadJsPdf().catch(() => {}), { once: true });
+}
+
 $('specBtn').addEventListener('click', async () => {
   const btn = $('specBtn');
   btn.disabled = true;
@@ -511,7 +574,7 @@ function loadImg(src) {
 }
 
 async function makePdf() {
-  if (!window.jspdf) throw new Error('jsPDF nie załadowany');
+  const { jsPDF } = await loadJsPdf();
   const s = { ...state }, d = derive(s), p = price(s);
   const W = 1240, H = 1754;                       // A4 @150 dpi
   const c = document.createElement('canvas');
@@ -585,7 +648,6 @@ async function makePdf() {
 
   const page = c.toDataURL('image/jpeg', 0.92);
   if (query.has('debug')) window.__specPage = page;   // podgląd w testach
-  const { jsPDF } = window.jspdf;
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   pdf.addImage(page, 'JPEG', 0, 0, 210, 297);
   pdf.link(10, 297 - 64 * 297 / H - 4, 190, 6, { url: configUrl() });   // klikalny link w PDF
