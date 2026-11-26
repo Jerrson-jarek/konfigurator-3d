@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // ---------- Konfiguracja ----------
 const RAL = [
@@ -20,22 +21,49 @@ const ROOF_T = 0.03;                       // grubość poszycia
 const OVERHANG = 0.2;                      // okap przód/tył
 const SIDE_OVER = 0.15;                    // okap boczny
 
+const $ = id => document.getElementById(id);
 const state = { width: 4.0, length: 3.5, height: 2.4, angle: 5, ral: RAL[0] };
+const SLIDERS = { width: 'w', length: 'l', height: 'h', angle: 'a' };   // parametr -> klucz w linku
+
+// konfiguracja z linku (?w=5.2&l=4&h=2.5&a=8&ral=6005): handlowiec otwiera dokładnie to, co ustawił klient
+const query = new URLSearchParams(location.search);
+for (const [k, key] of Object.entries(SLIDERS)) {
+  const v = parseFloat(query.get(key));
+  if (!Number.isFinite(v)) continue;
+  const el = $(k);
+  el.value = THREE.MathUtils.clamp(v, +el.min, +el.max);   // przeglądarka sama dociąga do kroku suwaka
+  state[k] = parseFloat(el.value);
+}
+state.ral = RAL.find(r => r.code === query.get('ral')) || state.ral;
 
 // ---------- Scena ----------
-const canvas = document.getElementById('scene');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const canvas = $('scene');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (err) {
+  $('loading').textContent = 'Ta przeglądarka nie obsługuje WebGL, więc podgląd 3D jest niedostępny.';
+  throw err;
+}
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NeutralToneMapping;   // nie przekłamuje kolorów RAL
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xe4eaee);
 scene.fog = new THREE.Fog(0xe4eaee, 18, 40);
 
+// miękkie odbicia na metalu bez pobierania pliku HDR
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.45;
+pmrem.dispose();
+
+const VIEWS = { iso: [0.62, 0.4, 0.72], front: [0, 0.18, 1], side: [1, 0.18, 0], top: [0, 1, 0.001] };
 const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
-camera.position.set(6.5, 4.2, 7.5);
+camera.position.set(...VIEWS.iso).multiplyScalar(10);
 
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
@@ -45,7 +73,7 @@ controls.minDistance = 3;
 controls.maxDistance = 22;
 controls.maxPolarAngle = Math.PI * 0.49;
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0xb9b2a5, 1.6));
+scene.add(new THREE.HemisphereLight(0xffffff, 0xb9b2a5, 1.15));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.position.set(6, 10, 4);
 sun.castShadow = true;
@@ -63,9 +91,10 @@ ground.receiveShadow = true;
 scene.add(ground);
 
 // materiały współdzielone
-const frameMat = new THREE.MeshStandardMaterial({ color: FRAME_COLOR, roughness: 0.55, metalness: 0.35 });
+const frameMat = new THREE.MeshStandardMaterial({ color: FRAME_COLOR, roughness: 0.5, metalness: 0.45 });
 const pavingMat = new THREE.MeshStandardMaterial({ color: 0xb9b5ad, roughness: 0.95 });
-const roofMat = new THREE.MeshStandardMaterial({ color: state.ral.hex, roughness: 0.45, metalness: 0.4, map: ribTexture() });
+const roofMat = new THREE.MeshStandardMaterial({ color: state.ral.hex, roughness: 0.42, metalness: 0.45, map: ribTexture() });
+const dimMat = new THREE.LineBasicMaterial({ color: 0x2f6f4f, depthTest: false, transparent: true, toneMapped: false, fog: false });
 
 function ribTexture() {
   // pionowe przetłoczenia blachy trapezowej – tekstura proceduralna, zero plików do pobrania
@@ -82,13 +111,22 @@ function ribTexture() {
   return t;
 }
 
-let model = null;
+let model = null, dims = null, showDims = true;
+let needsRender = true;    // renderujemy tylko, gdy coś się zmieniło – mniej grzania telefonu
+let tween = null;          // płynny przelot kamery do wybranego widoku
 
 function box(w, h, d, mat) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
   m.castShadow = true;
   m.receiveShadow = true;
   return m;
+}
+
+function dispose(obj) {
+  obj.traverse(o => {
+    if (o.isMesh || o.isLineSegments) o.geometry.dispose();
+    if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); }   // geometria sprite'ów jest wspólna
+  });
 }
 
 // geometria wyliczona z parametrów – używana też przez rzuty w PDF
@@ -108,10 +146,8 @@ function derive(s) {
 }
 
 function build() {
-  if (model) {
-    scene.remove(model);
-    model.traverse(o => { if (o.isMesh) o.geometry.dispose(); });
-  }
+  if (model) { scene.remove(model); dispose(model); }
+  if (dims) { scene.remove(dims); dispose(dims); }
   const s = state, d = derive(s);
   model = new THREE.Group();
 
@@ -163,33 +199,117 @@ function build() {
   gutter.castShadow = true;
   roof.add(gutter);
   model.add(roof);
-
   scene.add(model);
+
+  dims = buildDims(s, d);
+  dims.visible = showDims;
+  scene.add(dims);
+
+  tween = null;
   controls.target.set(0, Math.min(1.4, d.backH * 0.45), 0);
   fitCamera(d);
+  needsRender = true;
+}
+
+// ---------- Wymiary w 3D ----------
+function label(text) {
+  const c = document.createElement('canvas');
+  const g = c.getContext('2d');
+  const font = '600 44px system-ui, -apple-system, "Segoe UI", sans-serif';
+  g.font = font;
+  const w = Math.ceil(g.measureText(text).width) + 44, h = 72;
+  c.width = w; c.height = h;
+  g.font = font;
+  g.fillStyle = 'rgba(255,255,255,0.93)';
+  g.beginPath();
+  if (g.roundRect) g.roundRect(2, 2, w - 4, h - 4, (h - 4) / 2); else g.rect(2, 2, w - 4, h - 4);
+  g.fill();
+  g.fillStyle = '#2f6f4f'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, w / 2, h / 2 + 2);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  // stała wielkość na ekranie (sizeAttenuation: false) – czytelne i na telefonie, i przy oddaleniu
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, toneMapped: false, fog: false, sizeAttenuation: false }));
+  sp.userData.ratio = w / h;
+  labelScale(sp);
+  sp.renderOrder = 10;
+  return sp;
+}
+const LABEL_PX = 24;
+function labelScale(sp) {
+  const k = LABEL_PX * 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.max(1, canvas.clientHeight);
+  sp.scale.set(k * sp.userData.ratio, k, 1);
+}
+
+function buildDims(s, d) {
+  const grp = new THREE.Group();
+  const size = THREE.MathUtils.clamp(Math.max(s.width, s.length) / 4, 0.85, 1.4);
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const add = (a, b, tick, text, at) => {
+    const t = tick.clone().multiplyScalar(0.12);
+    const geo = new THREE.BufferGeometry().setFromPoints([a, b, a.clone().sub(t), a.clone().add(t), b.clone().sub(t), b.clone().add(t)]);
+    const line = new THREE.LineSegments(geo, dimMat);
+    line.renderOrder = 9;
+    const lb = label(text);
+    lb.position.copy(at);
+    grp.add(line, lb);
+  };
+  const y = 0.06, lift = 0.18 * size;
+  const zF = s.length / 2 - POST / 2, zB = -s.length / 2 + POST / 2;
+  const zW = s.length / 2 + OVERHANG + 0.55;                 // szerokość: przed wiatą
+  add(V(-s.width / 2, y, zW), V(s.width / 2, y, zW), V(0, 0, 1), fmtM(s.width), V(0, y + lift, zW));
+  const xR = s.width / 2 + SIDE_OVER + 0.55;                 // długość i wysokość tyłu: z prawej strony
+  add(V(xR, y, -s.length / 2), V(xR, y, s.length / 2), V(1, 0, 0), fmtM(s.length), V(xR, y + lift, 0));
+  add(V(xR, 0, zB), V(xR, d.backH, zB), V(1, 0, 0), fmtM(d.backH), V(xR, d.backH / 2, zB));
+  const xL = -s.width / 2 - SIDE_OVER - 0.55;                // wysokość przodu: z lewej
+  add(V(xL, 0, zF), V(xL, s.height, zF), V(1, 0, 0), fmtM(s.height), V(xL, s.height / 2, zF));
+  const ang = label(`kąt ${outputs.angle(s.angle)}`);
+  ang.position.set(s.width / 2 + SIDE_OVER, d.backH + 0.5, 0);
+  grp.add(ang);
+  return grp;
+}
+
+// ---------- Kamera ----------
+// odległość, przy której cała wiata (z opisem wymiarów) mieści się w kadrze
+function fitDistance(d) {
+  const extra = showDims ? 1.1 : 0;
+  const radius = Math.hypot(d.roofW + extra, state.length + 2 * OVERHANG + extra, d.backH) / 2;
+  const vFov = THREE.MathUtils.degToRad(camera.fov);
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
+  const need = radius / Math.sin(Math.min(vFov, hFov) / 2) * 1.06;
+  return THREE.MathUtils.clamp(need, controls.minDistance, controls.maxDistance);
 }
 
 // kamera zachowuje kierunek patrzenia, ale oddala się tak, żeby cała wiata była w kadrze
 function fitCamera(d) {
-  const radius = Math.hypot(d.roofW, state.length + 2 * OVERHANG, d.backH) / 2;
-  const vFov = THREE.MathUtils.degToRad(camera.fov);
-  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * camera.aspect);
-  const need = radius / Math.sin(Math.min(vFov, hFov) / 2) * 1.08;
   const dir = camera.position.clone().sub(controls.target).normalize();
-  camera.position.copy(controls.target).addScaledVector(dir, THREE.MathUtils.clamp(need, controls.minDistance, controls.maxDistance));
+  camera.position.copy(controls.target).addScaledVector(dir, fitDistance(d));
+}
+
+function goView(name) {
+  const from = camera.position.clone().sub(controls.target);
+  tween = {
+    dir0: from.clone().normalize(), dist0: from.length(),
+    dir1: new THREE.Vector3(...VIEWS[name]).normalize(), dist1: fitDistance(derive(state)),
+    t0: performance.now(),
+  };
+  markView(name);
+}
+function markView(name) {
+  document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === name));
 }
 
 // ---------- Cena (wzór demonstracyjny – do podmiany na cennik firmy) ----------
 function price(s) {
   const d = derive(s);
   const area = s.width * s.length;
-  let p = 1800                                   // projekt, transport, montaż
-    + area * 390                                 // konstrukcja
-    + d.posts * 220                              // słupy + kotwy
-    + Math.max(0, s.height - 2.2) * area * 80    // wyższa konstrukcja
-    + d.roofArea * 95 * (s.ral.premium ? 1.06 : 1); // poszycie
-  p = Math.round(p / 50) * 50;
-  return { mid: p, low: Math.round(p * 0.92 / 50) * 50, high: Math.round(p * 1.08 / 50) * 50 };
+  const parts = [
+    ['Konstrukcja: słupy, belki, krokwie', area * 390 + d.posts * 220 + Math.max(0, s.height - 2.2) * area * 80],
+    [`Poszycie RAL ${s.ral.code} z rynną`, d.roofArea * 95 * (s.ral.premium ? 1.06 : 1)],
+    ['Projekt, transport i montaż', 1800],
+  ].map(([k, v]) => [k, Math.round(v / 50) * 50]);
+  const p = parts.reduce((sum, [, v]) => sum + v, 0);
+  return { mid: p, parts, low: Math.round(p * 0.92 / 50) * 50, high: Math.round(p * 1.08 / 50) * 50 };
 }
 const zl = n => n.toLocaleString('pl-PL') + ' zł';
 // polska odmiana: 1 słup, 2–4 słupy, 5+ słupów (ale 12–14 słupów)
@@ -197,12 +317,31 @@ const plural = (n, one, few, many) =>
   n === 1 ? one : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) ? few : many;
 
 // ---------- UI ----------
-const $ = id => document.getElementById(id);
 const fmtM = v => v.toFixed(2).replace('.', ',') + ' m';
 const outputs = {
   width: v => fmtM(v), length: v => fmtM(v), height: v => fmtM(v),
   angle: v => v.toString().replace('.', ',') + '°',
 };
+
+function summaryText() {
+  const d = derive(state), p = price(state);
+  return `Wiata ${fmtM(state.width)} × ${fmtM(state.length)}, wysokość ${fmtM(state.height)}–${fmtM(d.backH)}, ` +
+    `dach ${outputs.angle(state.angle)}, RAL ${state.ral.code} ${state.ral.name}. Cena orientacyjna: ${zl(p.low)} – ${zl(p.high)} netto.`;
+}
+
+function configUrl(keepFlags = false) {
+  const u = new URL(location.href);
+  if (!keepFlags) { u.searchParams.delete('debug'); u.searchParams.delete('fps'); }
+  for (const [k, key] of Object.entries(SLIDERS)) u.searchParams.set(key, state[k]);
+  u.searchParams.set('ral', state.ral.code);
+  u.hash = '';
+  return u.toString();
+}
+let urlTimer = 0;
+function writeUrl() {             // pasek adresu zawsze pokazuje bieżącą konfigurację
+  clearTimeout(urlTimer);
+  urlTimer = setTimeout(() => history.replaceState(null, '', configUrl(true)), 300);
+}
 
 function sync() {
   for (const k of Object.keys(outputs)) $(k + 'Out').textContent = outputs[k](state[k]);
@@ -211,6 +350,9 @@ function sync() {
   $('price').textContent = `${zl(p.low)} – ${zl(p.high)}`;
   const d = derive(state);
   $('priceNote').textContent = `Powierzchnia ${(state.width * state.length).toFixed(1).replace('.', ',')} m² · ${d.posts} ${plural(d.posts, 'słup', 'słupy', 'słupów')} · ${d.rafters} ${plural(d.rafters, 'krokiew', 'krokwie', 'krokwi')} · tył ${fmtM(d.backH)}`;
+  $('breakdown').innerHTML = p.parts.map(([k, v]) => `<li><span>${k}</span><span>${zl(v)}</span></li>`).join('');
+  $('leadSummary').textContent = summaryText();
+  $('leadConfig').value = configUrl();
 }
 
 let raf = 0;
@@ -218,13 +360,14 @@ for (const k of Object.keys(outputs)) {
   $(k).addEventListener('input', e => {
     state[k] = parseFloat(e.target.value);
     sync();
+    writeUrl();
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(build);           // maks. 1 przebudowa na klatkę
   });
 }
 
 const sw = $('swatches');
-RAL.forEach((c, i) => {
+RAL.forEach(c => {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'swatch';
@@ -232,14 +375,40 @@ RAL.forEach((c, i) => {
   b.title = `RAL ${c.code} ${c.name}`;
   b.setAttribute('role', 'radio');
   b.setAttribute('aria-label', `RAL ${c.code} ${c.name}`);
-  b.setAttribute('aria-checked', i === 0);
+  b.setAttribute('aria-checked', c === state.ral);
   b.addEventListener('click', () => {
     state.ral = c;
     roofMat.color.set(c.hex);
     sw.querySelectorAll('.swatch').forEach(x => x.setAttribute('aria-checked', x === b));
     sync();
+    writeUrl();
+    needsRender = true;
   });
   sw.appendChild(b);
+});
+
+document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => goView(b.dataset.view)));
+$('dimsBtn').addEventListener('click', e => {
+  showDims = !showDims;
+  dims.visible = showDims;
+  e.currentTarget.setAttribute('aria-pressed', showDims);
+  needsRender = true;
+});
+
+$('shareBtn').addEventListener('click', async e => {
+  const btn = e.currentTarget, url = configUrl();
+  btn.dataset.label ??= btn.textContent;
+  try {
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+      await navigator.share({ title: 'Moja konfiguracja wiaty', text: summaryText(), url });
+      return;
+    }
+    await navigator.clipboard.writeText(url);
+    btn.textContent = 'Skopiowano link ✓';
+    setTimeout(() => { btn.textContent = btn.dataset.label; }, 1800);
+  } catch (err) {
+    if (err.name !== 'AbortError') window.prompt('Skopiuj link do konfiguracji:', url);
+  }
 });
 
 // ---------- Pętla renderowania ----------
@@ -249,23 +418,40 @@ function resize() {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (dims) dims.traverse(o => { if (o.isSprite) labelScale(o); });
+    needsRender = true;
   }
 }
+const TWEEN_MS = 650;
+const ease = k => (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
 const fpsEl = $('fps');
-const showFps = new URLSearchParams(location.search).has('fps');
+const showFps = query.has('fps');
 fpsEl.hidden = !showFps;
 let frames = 0, last = performance.now();
 renderer.setAnimationLoop(() => {
   resize();
-  controls.update();
+  if (tween) {
+    const k = Math.min(1, (performance.now() - tween.t0) / TWEEN_MS), e = ease(k);
+    const dir = tween.dir0.clone().lerp(tween.dir1, e).normalize();
+    camera.position.copy(controls.target).addScaledVector(dir, THREE.MathUtils.lerp(tween.dist0, tween.dist1, e));
+    if (k === 1) tween = null;
+    needsRender = true;
+  }
+  const moved = controls.update();
+  if (!(moved || needsRender || showFps)) return;
   renderer.render(scene, camera);
+  needsRender = false;
   if (showFps) {
     frames++;
     const now = performance.now();
     if (now - last >= 1000) { fpsEl.textContent = `${frames} FPS`; frames = 0; last = now; }
   }
 });
-controls.addEventListener('start', () => { $('hint').style.opacity = 0; }, { once: true });
+controls.addEventListener('start', () => {
+  tween = null;
+  markView(null);
+  $('hint').style.opacity = 0;
+});
 
 resize();
 build();
@@ -298,7 +484,7 @@ $('specBtn').addEventListener('click', async () => {
 });
 
 function snapshot() {
-  // osobny kadr 3/4 niezależnie od tego, jak użytkownik obrócił model
+  // osobny kadr 3/4 niezależnie od tego, jak użytkownik obrócił model; bez wymiarów 3D (są na rzutach)
   const w = 1100, h = 560;
   const cam = new THREE.PerspectiveCamera(38, w / h, 0.1, 100);
   const d = derive(state);
@@ -307,12 +493,16 @@ function snapshot() {
   cam.lookAt(0, d.backH * 0.42, 0);
   const prevSize = renderer.getSize(new THREE.Vector2());
   const prevRatio = renderer.getPixelRatio();
+  const dimsWere = dims.visible;
+  dims.visible = false;
   renderer.setPixelRatio(1);
   renderer.setSize(w, h, false);
   renderer.render(scene, cam);
   const url = renderer.domElement.toDataURL('image/jpeg', 0.9);
   renderer.setPixelRatio(prevRatio);
   renderer.setSize(prevSize.x, prevSize.y, false);
+  dims.visible = dimsWere;
+  needsRender = true;
   return url;
 }
 
@@ -371,23 +561,34 @@ async function makePdf() {
   g.fillText('Dokładną wycenę przygotuje biuro handlowe.', 704, 912);
   g.fillStyle = s.ral.hex; g.fillRect(1100, 798, 48, 48);
   g.strokeStyle = '#ccc'; g.strokeRect(1100, 798, 48, 48);
+  // składniki ceny
+  g.font = '18px system-ui, sans-serif';
+  p.parts.forEach(([k, v], i) => {
+    const ry = 990 + i * 34;
+    g.fillStyle = '#6b7075'; g.textAlign = 'left'; g.fillText(k, 704, ry);
+    g.fillStyle = '#1d2124'; g.textAlign = 'right'; g.fillText(zl(v), 1166, ry);
+  });
+  g.textAlign = 'left';
 
   // rzuty
   const top = 1210;
   g.fillStyle = '#1d2124'; g.font = '600 26px system-ui, sans-serif';
   g.fillText('Rzuty (wymiary w mm)', 70, top - 20);
-  drawTop(g, s, d, 70, top, 340, 470);
-  drawFront(g, s, d, 450, top, 340, 470);
-  drawSide(g, s, d, 830, top, 340, 470);
+  drawTop(g, s, d, 70, top, 340, 460);
+  drawFront(g, s, d, 450, top, 340, 460);
+  drawSide(g, s, d, 830, top, 340, 460);
 
-  g.fillStyle = '#9a9ea3'; g.font = '16px system-ui, sans-serif';
-  g.fillText('Dokument wygenerowany automatycznie przez konfigurator. Wymiary orientacyjne, do potwierdzenia przy pomiarze.', 70, H - 40);
+  g.fillStyle = '#2f6f4f'; g.font = '16px system-ui, sans-serif';
+  g.fillText('Konfiguracja online: ' + configUrl(), 70, H - 64);
+  g.fillStyle = '#9a9ea3';
+  g.fillText('Dokument wygenerowany automatycznie przez konfigurator. Wymiary orientacyjne, do potwierdzenia przy pomiarze.', 70, H - 36);
 
   const page = c.toDataURL('image/jpeg', 0.92);
-  if (new URLSearchParams(location.search).has('debug')) window.__specPage = page;   // podgląd w testach
+  if (query.has('debug')) window.__specPage = page;   // podgląd w testach
   const { jsPDF } = window.jspdf;
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   pdf.addImage(page, 'JPEG', 0, 0, 210, 297);
+  pdf.link(10, 297 - 64 * 297 / H - 4, 190, 6, { url: configUrl() });   // klikalny link w PDF
   pdf.save(`specyfikacja-wiaty-${Math.round(s.width * 100)}x${Math.round(s.length * 100)}.pdf`);
 }
 
@@ -492,5 +693,5 @@ $('lead').addEventListener('submit', e => {
   const ok = $('leadOk');
   ok.hidden = false;
   ok.textContent = `Dziękujemy, ${f.get('name')}! W tej wersji demo formularz niczego nie wysyła. ` +
-    'W wersji produkcyjnej zapytanie z parametrami i PDF trafi na e-mail biura handlowego.';
+    'W wersji produkcyjnej zapytanie z parametrami, linkiem do konfiguracji i PDF trafi na e-mail biura handlowego.';
 });

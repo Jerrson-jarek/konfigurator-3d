@@ -21,7 +21,15 @@
   <main class="app">
     <section class="viewer" aria-label="Podgląd 3D wiaty">
       <canvas id="scene"></canvas>
-      <div class="hint" id="hint">Obracaj palcem lub myszą · szczyp, aby przybliżyć</div>
+      <div class="views" role="toolbar" aria-label="Widok modelu">
+        <button type="button" data-view="iso" aria-pressed="true">3D</button>
+        <button type="button" data-view="front" aria-pressed="false">Przód</button>
+        <button type="button" data-view="side" aria-pressed="false">Bok</button>
+        <button type="button" data-view="top" aria-pressed="false">Góra</button>
+        <span class="views__gap"></span>
+        <button type="button" id="dimsBtn" aria-pressed="true">Wymiary</button>
+      </div>
+      <div class="hint" id="hint">Obracaj palcem lub myszą · szczyp = zoom</div>
       <div class="fps" id="fps" hidden></div>
       <div class="loading" id="loading">Ładowanie modelu…</div>
     </section>
@@ -59,13 +67,21 @@
         <span class="muted">Cena orientacyjna (netto)</span>
         <strong id="price">–</strong>
         <small class="muted" id="priceNote"></small>
+        <details class="breakdown">
+          <summary>Z czego składa się cena</summary>
+          <ul id="breakdown"></ul>
+          <small class="muted">Środek widełek, przykładowe stawki w wersji demo.</small>
+        </details>
       </div>
 
       <button type="button" class="btn" id="specBtn">Generuj specyfikację (PDF)</button>
+      <button type="button" class="btn btn--ghost" id="shareBtn">Skopiuj link do tej konfiguracji</button>
 
       <form id="lead" class="lead" hidden>
         <h2>Wyślij zapytanie do biura handlowego</h2>
         <p class="muted">Specyfikacja została pobrana. Zostaw kontakt, a handlowiec odezwie się z dokładną wyceną.</p>
+        <p class="summary" id="leadSummary"></p>
+        <input type="hidden" name="config" id="leadConfig">
         <label>Imię i nazwisko<input name="name" required maxlength="80"></label>
         <label>E-mail<input name="email" type="email" required maxlength="120"></label>
         <label>Telefon<input name="phone" type="tel" maxlength="20"></label>

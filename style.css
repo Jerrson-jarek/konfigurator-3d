@@ -24,9 +24,23 @@ html, body { margin: 0; height: 100%; }
 .hint {
   position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
   background: rgb(255 255 255 / .85); padding: 6px 12px; border-radius: 99px;
-  font-size: 13px; color: var(--muted); pointer-events: none; transition: opacity .6s;
+  font-size: 13px; color: var(--muted); pointer-events: none; transition: opacity .6s; white-space: nowrap;
 }
-.fps { position: absolute; top: 10px; left: 10px; font: 12px ui-monospace, monospace; background: #000a; color: #9f9; padding: 3px 6px; border-radius: 6px; }
+.views {
+  position: absolute; top: 10px; left: 10px; right: 10px;
+  display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none;
+}
+.views__gap { flex: 1; }
+.views button {
+  pointer-events: auto; appearance: none; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; line-height: 1; color: var(--ink);
+  height: 36px; padding: 0 13px; border-radius: 99px;
+  border: 1px solid rgb(0 0 0 / .08); background: rgb(255 255 255 / .88);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.views button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.views button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.fps { position: absolute; bottom: 10px; left: 10px; font: 12px ui-monospace, monospace; background: #000a; color: #9f9; padding: 3px 6px; border-radius: 6px; }
 .loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 .panel {
   background: var(--panel); border-left: 1px solid var(--line);
@@ -54,12 +68,18 @@ input[type=range] { width: 100%; height: 32px; accent-color: var(--accent); marg
 .price strong { font-size: 26px; font-variant-numeric: tabular-nums; }
 .btn {
   appearance: none; border: 0; border-radius: var(--radius); background: var(--accent); color: var(--accent-ink);
-  font: 600 15px/1 inherit; padding: 14px 16px; cursor: pointer; min-height: 48px;
+  font: inherit; font-size: 15px; font-weight: 600; line-height: 1.2; padding: 14px 16px; cursor: pointer; min-height: 48px;
 }
 .btn:disabled { opacity: .6; cursor: progress; }
+.btn--ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); min-height: 44px; padding: 11px 16px; margin-top: -6px; }
+.breakdown { margin-top: 6px; font-size: 13px; }
+.breakdown summary { cursor: pointer; color: var(--accent); font-weight: 600; padding: 4px 0; }
+.breakdown ul { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.breakdown li { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
+.summary { background: #f5f4f1; border-radius: 8px; padding: 10px; font-size: 14px; margin: 0; line-height: 1.4; }
 .lead { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 16px; }
 .lead label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
-.lead input, .lead textarea { font: 15px inherit; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.lead input, .lead textarea { font: inherit; font-size: 16px; font-weight: 400; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
 .lead .check { flex-direction: row; align-items: flex-start; gap: 8px; font-weight: 400; }
 .ok { background: #f1f6f3; border-radius: 8px; padding: 10px; font-size: 14px; margin: 0; }
 .foot { margin-top: auto; font-size: 12px; }
